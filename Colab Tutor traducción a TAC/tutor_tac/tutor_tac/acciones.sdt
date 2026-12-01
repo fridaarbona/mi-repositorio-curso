@@ -1,0 +1,133 @@
+# ACCIONES SEMÁNTICAS DEL SDT (archivo editable; las producciones deben coincidir con gramatica.txt)
+#
+# Formato: la producción va en la columna 0; sus acciones, sangradas, una por línea y en orden.
+# Lo que sigue a «#» en una acción es la explicación que el tutor usa como primera pista.
+#
+# Se permiten tres tipos de sentencia:
+#   Símbolo.atributo = expresión      (también variables locales:  desp = newtemp())
+#   emit(arg, arg, …)                 los argumentos se unen con espacios; «_» es el destino pendiente
+#   backpatch(lista, destino)
+# Funciones: makelist(i)  vacia()  merge(l1, l2, …)  newtemp()  nextinstr
+#            dir_base(A)  ancho(A)  tam_dim(A, k)
+# Atributos léxicos: id.lexema  num.lexema  relop.op
+#
+# Convención de código: infijo para aritmética y copia; LOAD y STORE para memoria (el primer
+# operando es el destino); dir_base(A) es la dirección base del arreglo A; el índice se acumula
+# en elementos (L.idx) y se convierte a bytes una sola vez.
+# NOTA: este archivo es un punto de partida; sustitúyelo por tus acciones.
+
+P → LS
+    backpatch(LS.nextlist, nextinstr)       # todo salto pendiente del programa apunta a la instrucción de salida
+
+LS → LS₁ M S
+    backpatch(LS₁.nextlist, M.instr)        # al terminar LS₁ se continúa en la primera instrucción de S
+    LS.nextlist = S.nextlist                # lo pendiente de LS es lo pendiente de la última sentencia
+LS → S
+    LS.nextlist = S.nextlist
+
+S → id = E ;
+    emit(id.lexema, '=', E.place)           # copia del valor de la expresión a la variable
+    S.nextlist = vacia()                    # una asignación no deja saltos pendientes
+S → L = E ;
+    desp = newtemp()                        # temporal para el desplazamiento en bytes
+    emit(desp, '=', L.idx, '*', ancho(L.array))
+    dir = newtemp()                         # temporal para la dirección del elemento
+    emit(dir, '=', dir_base(L.array), '+', desp)
+    emit('STORE', dir, ',', E.place)        # escritura en memoria: primer operando = dirección destino
+    S.nextlist = vacia()
+S → { LS }
+    S.nextlist = LS.nextlist
+S → if ( B ) M₁ S₁
+    backpatch(B.truelist, M₁.instr)         # si B es verdadera se entra a S₁
+    S.nextlist = merge(B.falselist, S₁.nextlist)   # si B es falsa, o al terminar S₁, se sale del if
+S → if ( B ) M₁ S₁ N else M₂ S₂
+    backpatch(B.truelist, M₁.instr)         # B verdadera → rama then
+    backpatch(B.falselist, M₂.instr)        # B falsa → rama else
+    S.nextlist = merge(S₁.nextlist, N.nextlist, S₂.nextlist)   # las tres salidas quedan pendientes
+S → while M₁ ( B ) M₂ S₁
+    backpatch(S₁.nextlist, M₁.instr)        # al terminar el cuerpo se vuelve a evaluar la condición
+    backpatch(B.truelist, M₂.instr)         # B verdadera → entra al cuerpo
+    S.nextlist = B.falselist                # B falsa → sale del while
+    emit('goto', M₁.instr)                  # salto de regreso a la condición
+S → repeat M₁ S₁ until M₂ ( B )
+    backpatch(S₁.nextlist, M₂.instr)        # al terminar el cuerpo se evalúa la condición
+    backpatch(B.falselist, M₁.instr)        # repeat termina cuando B es verdadera: si es falsa, repite
+    S.nextlist = B.truelist                 # B verdadera → sale del repeat
+
+B → B₁ or M B₂
+    backpatch(B₁.falselist, M.instr)        # si B₁ es falsa se evalúa B₂
+    B.truelist = merge(B₁.truelist, B₂.truelist)
+    B.falselist = B₂.falselist
+B → B₁ and M B₂
+    backpatch(B₁.truelist, M.instr)         # si B₁ es verdadera se evalúa B₂
+    B.truelist = B₂.truelist
+    B.falselist = merge(B₁.falselist, B₂.falselist)
+B → not B₁
+    B.truelist = B₁.falselist               # not intercambia las listas
+    B.falselist = B₁.truelist
+B → ( B₁ )
+    B.truelist = B₁.truelist
+    B.falselist = B₁.falselist
+B → E₁ relop E₂
+    B.truelist = makelist(nextinstr)        # el salto condicional se emitirá en nextinstr
+    B.falselist = makelist(nextinstr + 1)   # y el goto incondicional en la siguiente
+    emit('if', E₁.place, relop.op, E₂.place, 'goto', _)
+    emit('goto', _)
+B → true
+    B.truelist = makelist(nextinstr)
+    B.falselist = vacia()
+    emit('goto', _)
+B → false
+    B.falselist = makelist(nextinstr)
+    B.truelist = vacia()
+    emit('goto', _)
+
+E → E₁ + T
+    E.place = newtemp()
+    emit(E.place, '=', E₁.place, '+', T.place)
+E → E₁ - T
+    E.place = newtemp()
+    emit(E.place, '=', E₁.place, '-', T.place)
+E → T
+    E.place = T.place
+
+T → T₁ * F
+    T.place = newtemp()
+    emit(T.place, '=', T₁.place, '*', F.place)
+T → T₁ / F
+    T.place = newtemp()
+    emit(T.place, '=', T₁.place, '/', F.place)
+T → F
+    T.place = F.place
+
+F → ( E )
+    F.place = E.place
+F → id
+    F.place = id.lexema
+F → num
+    F.place = num.lexema
+F → L
+    desp = newtemp()                        # el índice (en elementos) se convierte a bytes
+    emit(desp, '=', L.idx, '*', ancho(L.array))
+    dir = newtemp()                         # dirección del elemento = base + desplazamiento
+    emit(dir, '=', dir_base(L.array), '+', desp)
+    F.place = newtemp()
+    emit('LOAD', F.place, ',', dir)         # lectura de memoria: primer operando = destino
+
+L → id [ E ]
+    L.array = id.lexema
+    L.ndim = 1                              # primer subíndice
+    L.idx = E.place                         # el índice en elementos es el valor de E
+L → L₁ [ E ]
+    L.array = L₁.array
+    L.ndim = L₁.ndim + 1                    # un subíndice más
+    prod = newtemp()                        # índice previo × tamaño de la dimensión actual
+    emit(prod, '=', L₁.idx, '*', tam_dim(L₁.array, L.ndim))
+    L.idx = newtemp()                       # nuevo índice acumulado = previo×tamaño + subíndice
+    emit(L.idx, '=', prod, '+', E.place)
+
+M → ε
+    M.instr = nextinstr                     # marca la dirección de la siguiente instrucción
+N → ε
+    N.nextlist = makelist(nextinstr)        # el goto que salta la rama else se emitirá aquí
+    emit('goto', _)

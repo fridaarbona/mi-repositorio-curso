@@ -1,0 +1,31 @@
+# Gramática del curso (una producción por alternativa; | continúa las alternativas).
+# Los subíndices (₁ ₂ …) distinguen ocurrencias de un mismo símbolo y se usan en las acciones.
+# Los terminales son todos los símbolos que nunca aparecen a la izquierda de una flecha.
+
+# Precedencia y asociatividad (de menor a mayor): resuelven la ambigüedad de or / and / not.
+%left or
+%left and
+%right not
+
+P  → LS
+LS → LS₁ M S | S
+S  → id = E ;
+   | L = E ;
+   | { LS }
+   | if ( B ) M₁ S₁
+   | if ( B ) M₁ S₁ N else M₂ S₂
+   | while M₁ ( B ) M₂ S₁
+   | repeat M₁ S₁ until M₂ ( B )
+B  → B₁ or M B₂
+   | B₁ and M B₂
+   | not B₁
+   | ( B₁ )
+   | E₁ relop E₂
+   | true
+   | false
+E  → E₁ + T | E₁ - T | T
+T  → T₁ * F | T₁ / F | F
+F  → ( E ) | id | num | L
+L  → id [ E ] | L₁ [ E ]
+M  → ε
+N  → ε
